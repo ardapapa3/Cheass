@@ -28,14 +28,30 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set application ID
+      - name: Find project and set application ID
         run: |
-          f=app/build.gradle
-          [ -f "$f" ] || f=app/build.gradle.kts
-          sed -i -E "s/(applicationId[ =]+)[\"'][^\"']+[\"']/\1\"com.gokchess\"/" "$f"
-          grep -q '"com.gokchess"' "$f" || { echo "applicationId bulunamadı: $f"; exit 1; }
+          gradle_files() { find . -type f \( -name build.gradle -o -name build.gradle.kts \) -not -path './.git/*'; }
+          # Proje depoya zip olarak yüklendiyse aç
+          if [ -z "$(gradle_files)" ]; then
+            find . -name '*.zip' -not -path './.git/*' -exec sh -c 'unzip -oq "$1" -d "${1%.zip}"' _ {} \;
+          fi
+          app=$(gradle_files | while read -r f; do grep -qE 'applicationId[ =(]' "$f" && echo "$f"; done | head -n1)
+          if [ -z "$app" ]; then
+            echo "::error::applicationId içeren build.gradle bulunamadı. Depodaki dosyalar aşağıda."
+            find . -type f -not -path './.git/*' | head -n 200
+            exit 1
+          fi
+          sed -i -E "s/(applicationId[ =(]+)[\"'][^\"']+[\"']/\1\"com.gokchess\"/" "$app"
+          grep -q '"com.gokchess"' "$app" || { echo "::error::applicationId değiştirilemedi: $app"; exit 1; }
+          dir=$(dirname "$app")
+          while [ "$dir" != . ] && [ ! -f "$dir/settings.gradle" ] && [ ! -f "$dir/settings.gradle.kts" ]; do
+            dir=$(dirname "$dir")
+          done
+          echo "Proje klasörü: $dir"
+          echo "PROJECT_DIR=$dir" >> "$GITHUB_ENV"
 
       - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
